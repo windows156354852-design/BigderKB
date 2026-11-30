@@ -29,7 +29,7 @@ except Exception as _e:  # 讓介面還是能打開，按「開始」時再提�
     IMPORT_ERROR = _e
 
 APP_TITLE = "Bigder 鍵盤模擬"
-APP_VERSION = "v1.0"
+APP_VERSION = "v1.1"
 APP_DATE = "2026-11-30"   # 最後修改日期
 
 # ---------------- 介面配色（拉絲槍灰金屬風） ----------------
@@ -523,12 +523,21 @@ class Engine:
 
         def schedule(m):
             t = time.perf_counter()
-            sch = []
+            sch, kept = [], []
+            last_release = t
             for st in m.get("steps", []):
                 hold = max(1, int(st.get("hold_ms", 50))) / 1000.0
                 gap = max(0, int(st.get("gap_ms", 50))) / 1000.0
-                sch.append((t, t + hold, [a for a in st.get("actions", []) if a in ALL_ACTIONS]))
+                acts = [a for a in st.get("actions", []) if a in ALL_ACTIONS]
+                keep = [a for a in st.get("keep", []) if a in acts]
+                sch.append((t, t + hold, [a for a in acts if a not in keep]))
+                if keep:
+                    kept.append((t, keep))
+                last_release = t + hold
                 t += hold + gap
+            # 「按住到結束」的按鈕：從那一步開始一直按著，到最後一步放開時一起放開
+            for start, keep in kept:
+                sch.append((start, last_release, keep))
             return sch, t, m.get("name", "")
 
         pad = self.pad
@@ -686,8 +695,15 @@ def short_name(a):
     return DIR_SHORT.get(a) or SHORT.get(a, a)
 
 
-def step_text(actions):
-    """把一步的動作轉成招式表文字，例如 ['LS_DOWN','LS_RIGHT','X'] → '↘+X'"""
+def step_text(actions, keep=()):
+    """把一步的動作轉成招式表文字，例如 ['LS_DOWN','LS_RIGHT','X'] → '↘+X'；
+    keep（按住到結束）的按鈕會標成「按住LB」"""
+    keep = [a for a in keep if a in actions]
+    rest = [a for a in actions if a not in keep]
+    held = ["按住" + short_name(a) for a in ALL_ACTIONS if a in keep]
+    if held:
+        body = step_text(rest) if rest else ""
+        return "+".join(held + ([body] if body else []))
     acts, out = set(actions), []
     for pre, mark in (("LS", ""), ("RS", "R"), ("DPAD", "十")):
         dx = ((pre + "_RIGHT") in acts) - ((pre + "_LEFT") in acts)
@@ -1879,7 +1895,8 @@ class App:
         for m in self.macros:
             if m.get("enabled", True) and m.get("trigger") and m.get("steps"):
                 lines.append("[%s]  %s：%s" % (trigger_text(m["trigger"]), m.get("name") or "巨集",
-                                              " ▸ ".join(step_text(st.get("actions", [])) for st in m["steps"])))
+                                              " ▸ ".join(step_text(st.get("actions", []), st.get("keep", []))
+                                                         for st in m["steps"])))
         return lines
 
     def update_overlay(self):
@@ -1981,7 +1998,8 @@ class App:
 
         ttk.Label(right, foreground=C_MUTED, text=(
             "按一下觸發鍵，就會依序自動按出下面的按鈕。每一步可以同時按多個按鈕（例如 ↓ + → ＝ 斜下）。\n"
-            "「按住」＝這一步按多久；「之後間隔」＝放開後等多久才按下一步（單位都是毫秒，1000 毫秒＝1 秒）。"
+            "「按住」＝這一步按多久；「之後間隔」＝放開後等多久才按下一步（單位都是毫秒，1000 毫秒＝1 秒）。\n"
+            "選按鈕時勾「按住到結束」，那個按鈕會一直按著到最後一步才放開（例：第1步按住 LB 300ms → 第2步按 B）。"
         )).pack(anchor="w", pady=(6, 4))
 
         self.steps_frame = ttk.LabelFrame(right, text="按鍵順序", padding=6)
@@ -2086,8 +2104,9 @@ class App:
         for i, st in enumerate(steps):
             r = i + 1
             ttk.Label(self.steps_frame, text=str(r), width=3).grid(row=r, column=0, **pad)
-            ttk.Button(self.steps_frame, width=30, takefocus=False,
-                       text=" + ".join(ACTION_LABELS.get(a, a) for a in st.get("actions", [])) or "（點我選按鈕）",
+            keep = st.get("keep", [])
+            txt = " + ".join(("按住" if a in keep else "") + ACTION_LABELS.get(a, a) for a in st.get("actions", []))
+            ttk.Button(self.steps_frame, width=30, takefocus=False, text=txt or "（點我選按鈕）",
                        command=lambda i=i: self.pick_actions(i)).grid(row=r, column=1, **pad)
             hv = tk.StringVar(value=str(st.get("hold_ms", 50)))
             gv = tk.StringVar(value=str(st.get("gap_ms", 50)))
@@ -2167,17 +2186,39 @@ class App:
         win.transient(self.root)
         win.resizable(False, False)
         win.grab_set()
-        vars_ = {}
+        vars_, keep_ = {}, {}
         frm = ttk.Frame(win, padding=10)
         frm.pack()
+        ttk.Label(frm, foreground=C_MUTED, text=(
+            "勾左邊＝這一步按下。再勾右邊「按住到結束」＝從這一步開始一直按著，\n"
+            "到巨集最後一步放開時才一起放開（例如：按住 LB 0.3 秒後按 B）。"
+        )).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
         for col, actions in enumerate([LEFT_ACTIONS, RIGHT_ACTIONS]):
-            for r, (code, label) in enumerate(actions):
+            ttk.Label(frm, text="按鈕", foreground=C_MUTED).grid(row=1, column=col * 2, sticky="w", padx=10)
+            ttk.Label(frm, text="按住到結束", foreground=C_MUTED).grid(row=1, column=col * 2 + 1, sticky="w")
+            for r, (code, label) in enumerate(actions, start=2):
                 v = tk.BooleanVar(value=code in st.get("actions", []))
-                ttk.Checkbutton(frm, text=ACTION_LABELS[code], variable=v).grid(row=r, column=col, sticky="w", padx=10, pady=1)
-                vars_[code] = v
+                k = tk.BooleanVar(value=code in st.get("keep", []))
+
+                def on_keep(v=v, k=k):           # 勾「按住到結束」時自動勾這一步按下
+                    if k.get():
+                        v.set(True)
+
+                def on_press(v=v, k=k):          # 取消按下時也取消按住
+                    if not v.get():
+                        k.set(False)
+                ttk.Checkbutton(frm, text=ACTION_LABELS[code], variable=v, command=on_press).grid(
+                    row=r, column=col * 2, sticky="w", padx=10, pady=1)
+                ttk.Checkbutton(frm, variable=k, command=on_keep).grid(row=r, column=col * 2 + 1, pady=1)
+                vars_[code], keep_[code] = v, k
 
         def ok():
             st["actions"] = [a for a in ALL_ACTIONS if vars_[a].get()]
+            keep = [a for a in st["actions"] if keep_[a].get()]
+            if keep:
+                st["keep"] = keep
+            else:
+                st.pop("keep", None)
             win.destroy()
             self.render_steps()
         bf = ttk.Frame(win, padding=(10, 0, 10, 10))
