@@ -29,7 +29,7 @@ except Exception as _e:  # 讓介面還是能打開，按「開始」時再提�
     IMPORT_ERROR = _e
 
 APP_TITLE = "Bigder 鍵盤模擬"
-APP_VERSION = "v1.1"
+APP_VERSION = "v1.2"
 APP_DATE = "2026-11-30"   # 最後修改日期
 
 # ---------------- 介面配色（拉絲槍灰金屬風） ----------------
@@ -522,22 +522,29 @@ class Engine:
                 return False
 
         def schedule(m):
+            steps = m.get("steps", [])
             t = time.perf_counter()
-            sch, kept = [], []
-            last_release = t
-            for st in m.get("steps", []):
+            times = []                       # 每一步的（按下時間, 放開時間）
+            for st in steps:
                 hold = max(1, int(st.get("hold_ms", 50))) / 1000.0
                 gap = max(0, int(st.get("gap_ms", 50))) / 1000.0
-                acts = [a for a in st.get("actions", []) if a in ALL_ACTIONS]
-                keep = [a for a in st.get("keep", []) if a in acts]
-                sch.append((t, t + hold, [a for a in acts if a not in keep]))
-                if keep:
-                    kept.append((t, keep))
-                last_release = t + hold
+                times.append((t, t + hold))
                 t += hold + gap
-            # 「按住到結束」的按鈕：從那一步開始一直按著，到最後一步放開時一起放開
-            for start, keep in kept:
-                sch.append((start, last_release, keep))
+            last_release = times[-1][1] if times else t
+            sch = []
+            for i, st in enumerate(steps):
+                start, release = times[i]
+                acts = [a for a in st.get("actions", []) if a in ALL_ACTIONS]
+                # 「持續到第 N 步」：這一步的按鈕一直按著，到第 N 步放開時才一起放開
+                until = int(st.get("until", 0) or 0)
+                if i + 1 < until <= len(steps):
+                    release = times[until - 1][1]
+                # 舊版 v1.1 的「按住到結束」（keep）：按到最後一步
+                keep = [a for a in st.get("keep", []) if a in acts]
+                if keep:
+                    sch.append((start, max(release, last_release), keep))
+                    acts = [a for a in acts if a not in keep]
+                sch.append((start, release, acts))
             return sch, t, m.get("name", "")
 
         pad = self.pad
@@ -1890,13 +1897,23 @@ class App:
             out[st] = (out[st] + " / " + note) if st in out else note
         return out
 
+    @staticmethod
+    def step_line(steps, i):
+        """招式表的一步，有「持續到」時標成「LB(按到第2步)」"""
+        st = steps[i]
+        txt = step_text(st.get("actions", []), st.get("keep", []))
+        until = int(st.get("until", 0) or 0)
+        if i + 1 < until <= len(steps):
+            txt += "(按到第%d步)" % until
+        return txt
+
     def macro_lines(self):
         lines = []
         for m in self.macros:
             if m.get("enabled", True) and m.get("trigger") and m.get("steps"):
                 lines.append("[%s]  %s：%s" % (trigger_text(m["trigger"]), m.get("name") or "巨集",
-                                              " ▸ ".join(step_text(st.get("actions", []), st.get("keep", []))
-                                                         for st in m["steps"])))
+                                              " ▸ ".join(self.step_line(m["steps"], i)
+                                                         for i in range(len(m["steps"])))))
         return lines
 
     def update_overlay(self):
@@ -1999,7 +2016,8 @@ class App:
         ttk.Label(right, foreground=C_MUTED, text=(
             "按一下觸發鍵，就會依序自動按出下面的按鈕。每一步可以同時按多個按鈕（例如 ↓ + → ＝ 斜下）。\n"
             "「按住」＝這一步按多久；「之後間隔」＝放開後等多久才按下一步（單位都是毫秒，1000 毫秒＝1 秒）。\n"
-            "選按鈕時勾「按住到結束」，那個按鈕會一直按著到最後一步才放開（例：第1步按住 LB 300ms → 第2步按 B）。"
+            "「持續按到」＝這一步的按鈕先不放開，一直按到第 N 步結束才一起放開。\n"
+            "例：第1步 LB 按住 300、間隔 0、持續按到「第 2 步結束」→ 第2步 B 按住 50 ＝ 按住 LB 0.3 秒後按 B，再一起放開。"
         )).pack(anchor="w", pady=(6, 4))
 
         self.steps_frame = ttk.LabelFrame(right, text="按鍵順序", padding=6)
@@ -2099,15 +2117,37 @@ class App:
             self.mc_total.set("")
             return
         pad = {"padx": 3, "pady": 2}
-        for c, h in enumerate(["#", "手把按鈕（可多選＝同時按）", "按住 ms", "之後間隔 ms", ""]):
+        n = len(steps)
+        for st in steps:                          # v1.1 的「按住到結束」轉成「持續到最後一步」
+            if st.get("keep") and not st.get("until"):
+                st["until"] = n
+            st.pop("keep", None)
+        for i, st in enumerate(steps):            # 步驟搬移 / 刪除後，「持續到」超出範圍就清掉
+            if not (i + 1 < int(st.get("until", 0) or 0) <= n):
+                st.pop("until", None)
+        for c, h in enumerate(["#", "手把按鈕（可多選＝同時按）", "按住 ms", "之後間隔 ms", "持續按到", ""]):
             ttk.Label(self.steps_frame, text=h, foreground=C_MUTED).grid(row=0, column=c, **pad)
         for i, st in enumerate(steps):
             r = i + 1
             ttk.Label(self.steps_frame, text=str(r), width=3).grid(row=r, column=0, **pad)
-            keep = st.get("keep", [])
-            txt = " + ".join(("按住" if a in keep else "") + ACTION_LABELS.get(a, a) for a in st.get("actions", []))
-            ttk.Button(self.steps_frame, width=30, takefocus=False, text=txt or "（點我選按鈕）",
+            txt = " + ".join(ACTION_LABELS.get(a, a) for a in st.get("actions", []))
+            ttk.Button(self.steps_frame, width=26, takefocus=False, text=txt or "（點我選按鈕）",
                        command=lambda i=i: self.pick_actions(i)).grid(row=r, column=1, **pad)
+            # 持續按到第 N 步：這一步的按鈕不放開，一直按到第 N 步結束才一起放開
+            choices = ["—（照按住時間）"] + ["第 %d 步結束" % j for j in range(i + 2, n + 1)]
+            uv = tk.StringVar(value=("第 %d 步結束" % st["until"]) if st.get("until") else choices[0])
+            ucb = ttk.Combobox(self.steps_frame, textvariable=uv, values=choices, width=14, state="readonly")
+            ucb.grid(row=r, column=4, **pad)
+            if n <= i + 1:
+                ucb.config(state="disabled")      # 最後一步沒有後面的步驟可以持續
+
+            def until_changed(_e=None, st=st, uv=uv):
+                v = uv.get()
+                if v.startswith("第"):
+                    st["until"] = int(v.split()[1])
+                else:
+                    st.pop("until", None)
+            ucb.bind("<<ComboboxSelected>>", until_changed)
             hv = tk.StringVar(value=str(st.get("hold_ms", 50)))
             gv = tk.StringVar(value=str(st.get("gap_ms", 50)))
             ttk.Spinbox(self.steps_frame, from_=1, to=5000, increment=10, width=6, textvariable=hv).grid(row=r, column=2, **pad)
@@ -2126,7 +2166,7 @@ class App:
             hv.trace_add("write", changed)
             gv.trace_add("write", changed)
             ops = ttk.Frame(self.steps_frame)
-            ops.grid(row=r, column=4, **pad)
+            ops.grid(row=r, column=5, **pad)
             ttk.Button(ops, text="↑", width=2, takefocus=False, command=lambda i=i: self.move_step(i, -1)).pack(side="left")
             ttk.Button(ops, text="↓", width=2, takefocus=False, command=lambda i=i: self.move_step(i, 1)).pack(side="left")
             ttk.Button(ops, text="✕", width=2, takefocus=False, command=lambda i=i: self.del_step(i)).pack(side="left")
@@ -2186,39 +2226,17 @@ class App:
         win.transient(self.root)
         win.resizable(False, False)
         win.grab_set()
-        vars_, keep_ = {}, {}
+        vars_ = {}
         frm = ttk.Frame(win, padding=10)
         frm.pack()
-        ttk.Label(frm, foreground=C_MUTED, text=(
-            "勾左邊＝這一步按下。再勾右邊「按住到結束」＝從這一步開始一直按著，\n"
-            "到巨集最後一步放開時才一起放開（例如：按住 LB 0.3 秒後按 B）。"
-        )).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
         for col, actions in enumerate([LEFT_ACTIONS, RIGHT_ACTIONS]):
-            ttk.Label(frm, text="按鈕", foreground=C_MUTED).grid(row=1, column=col * 2, sticky="w", padx=10)
-            ttk.Label(frm, text="按住到結束", foreground=C_MUTED).grid(row=1, column=col * 2 + 1, sticky="w")
-            for r, (code, label) in enumerate(actions, start=2):
+            for r, (code, label) in enumerate(actions):
                 v = tk.BooleanVar(value=code in st.get("actions", []))
-                k = tk.BooleanVar(value=code in st.get("keep", []))
-
-                def on_keep(v=v, k=k):           # 勾「按住到結束」時自動勾這一步按下
-                    if k.get():
-                        v.set(True)
-
-                def on_press(v=v, k=k):          # 取消按下時也取消按住
-                    if not v.get():
-                        k.set(False)
-                ttk.Checkbutton(frm, text=ACTION_LABELS[code], variable=v, command=on_press).grid(
-                    row=r, column=col * 2, sticky="w", padx=10, pady=1)
-                ttk.Checkbutton(frm, variable=k, command=on_keep).grid(row=r, column=col * 2 + 1, pady=1)
-                vars_[code], keep_[code] = v, k
+                ttk.Checkbutton(frm, text=ACTION_LABELS[code], variable=v).grid(row=r, column=col, sticky="w", padx=10, pady=1)
+                vars_[code] = v
 
         def ok():
             st["actions"] = [a for a in ALL_ACTIONS if vars_[a].get()]
-            keep = [a for a in st["actions"] if keep_[a].get()]
-            if keep:
-                st["keep"] = keep
-            else:
-                st.pop("keep", None)
             win.destroy()
             self.render_steps()
         bf = ttk.Frame(win, padding=(10, 0, 10, 10))

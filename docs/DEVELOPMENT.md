@@ -128,7 +128,7 @@ BigderKB/
       "trigger": "alt + 1",      // 用 " + " 分隔，最後一個是主鍵；滑鼠鍵寫 mouse_x1 等
       "enabled": true,
       "steps": [
-        { "actions": ["LB"], "keep": ["LB"], "hold_ms": 300, "gap_ms": 0 },  // keep＝按住到巨集結束
+        { "actions": ["LB"], "hold_ms": 300, "gap_ms": 0, "until": 2 },  // until＝持續按到第 2 步結束才放開
         { "actions": ["B"], "hold_ms": 50, "gap_ms": 0 }
       ]
     }
@@ -209,5 +209,6 @@ print("XBOX = (\n" + "\n".join('    "%s"' % l for l in lines) + "\n)")
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v1.2 | 2026-11-30 | 「按住到結束」改成每一步的「持續按到第 N 步」：只延續到指定步驟就放開，後面的步驟不受影響。v1.1 的 keep 設定會自動轉成「持續到最後一步」 |
 | v1.1 | 2026-11-30 | 巨集每一步可以把按鈕設成「按住到結束」（步驟的 `keep` 欄位）：從那一步開始一直按著，到最後一步放開時一起放開。例：按住 LB 0.3 秒後按 B |
 | v1.0 | 2026-11-30 | 第一個公開版本；原名 KB2Xbox，改名為 Bigder 鍵盤模擬。修正 .bat 中 `>/dev/null` 在 Windows 失效的問題（改為 `>nul`） |
