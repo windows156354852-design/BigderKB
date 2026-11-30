@@ -1,0 +1,17 @@
+# 打包產物（exe 放 Releases，不放進 repo）
+build/
+dist/
+*.spec
+*.exe
+
+# Python
+__pycache__/
+*.pyc
+
+# 使用者自己的設定（每個人不同）
+設定檔/
+profiles/
+config.json
+last_profile.json
+上次使用的設定檔.json
+圖像提示設定.json

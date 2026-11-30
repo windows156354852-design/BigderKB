@@ -1,0 +1,32 @@
+Copyright (c) 2026 Bigder. All rights reserved.
+
+Bigder 鍵盤模擬（BigderKB）
+
+本軟體的原始碼公開供檢視與個人使用。
+
+允許：
+- 下載並在個人電腦上執行本軟體（原始碼或作者發佈的執行檔）
+- 閱讀、研究原始碼
+
+未經作者書面同意，不得：
+- 修改後再散布本軟體或其衍生作品
+- 重新包裝、改名或移除「Bigder 製作」等作者標示後散布
+- 用於商業用途或販售
+
+本軟體按「現狀」提供，不附帶任何明示或默示的保證。作者不對使用本軟體
+所造成的任何損失負責，包括但不限於遊戲帳號因違反遊戲服務條款所受的處分。
+
+本軟體使用的第三方元件（ViGEmBus、vgamepad、keyboard）依其各自的授權條款
+提供，版權屬於各原作者。
+
+--------------------------------------------------------------------------
+
+Copyright (c) 2026 Bigder. All rights reserved.
+
+The source code of this software is published for viewing and personal use.
+You may download and run it on your own computer and study the source code.
+You may NOT redistribute modified versions, rebrand or remove the author
+credit, or use it commercially without the author's written permission.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+Third-party components are licensed under their own respective licenses.
