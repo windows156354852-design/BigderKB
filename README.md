@@ -3,7 +3,7 @@
 用 **鍵盤＋滑鼠** 模擬 **Xbox 360 / PS4（DualShock 4）手把**，讓只支援手把的遊戲也能用鍵鼠操作。
 適合 Steam 遠端同樂（Remote Play Together）、只吃手把輸入的遊戲。
 
-> Bigder 製作 · v1.3 · 僅支援 Windows 10 / 11
+> Bigder 製作 · v1.4 · 僅支援 Windows 10 / 11
 
 ---
 

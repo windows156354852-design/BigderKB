@@ -29,7 +29,7 @@ except Exception as _e:  # 讓介面還是能打開，按「開始」時再提�
     IMPORT_ERROR = _e
 
 APP_TITLE = "Bigder 鍵盤模擬"
-APP_VERSION = "v1.3"
+APP_VERSION = "v1.4"
 APP_DATE = "2026-11-30"   # 最後修改日期
 
 # ---------------- 介面配色（拉絲槍灰金屬風） ----------------
@@ -299,6 +299,12 @@ class MouseStick:
         self.hold = m.get("hold_key", "")
         self.anchor = None
         self.vx = self.vy = 0.0
+        self.engaged = False                  # 方向模式：目前是否已推出死區
+        # 方向模式的平滑：250Hz 下 0.5 約只延遲 6 毫秒，但能消掉游標靠近中心時的方向亂跳
+        self.aim_smooth = min(0.6, self.smooth)
+        # 「拉繩」半徑：按住啟動鍵時，游標離中心超過這個距離，中心會跟著游標走，
+        # 反方向瞄準只要把滑鼠往回帶一點點就好，不用拉回很遠的原點
+        self.leash = max(self.dead + 15, 40.0) if self.always_full else self.full
 
     def held(self):
         if self.hold in MOUSE_VK:
@@ -314,9 +320,10 @@ class MouseStick:
             if not self.held():
                 self.anchor = None
                 self.vx = self.vy = 0.0
+                self.engaged = False
                 return 0.0, 0.0
             if self.anchor is None:
-                self.anchor = cursor_pos()
+                self.anchor = tuple(float(v) for v in cursor_pos())
                 return 0.0, 0.0
             cx, cy = self.anchor
         else:
@@ -324,6 +331,8 @@ class MouseStick:
         x, y = cursor_pos()
         dx, dy = x - cx, cy - y
         if self.mode == "delta":
+            cx, cy = int(round(cx)), int(round(cy))
+            dx, dy = x - cx, cy - y
             _user32.SetCursorPos(cx, cy)
             tx = max(-1.0, min(1.0, dx * self.sens / 15.0))
             ty = max(-1.0, min(1.0, dy * self.sens / 15.0))
@@ -332,11 +341,33 @@ class MouseStick:
             if abs(self.vx) < 0.02 and abs(self.vy) < 0.02:
                 self.vx = self.vy = 0.0
             return self.vx, self.vy
+        # ---- 方向模式（俯視角瞄準）----
         dist = (dx * dx + dy * dy) ** 0.5
-        if dist < self.dead:
+        # 死區加「遲滯」：推出去要超過死區，收回來要小於死區的 6 成才算回中，避免在邊界一直 0／1 跳
+        if dist < (self.dead * 0.6 if self.engaged else self.dead):
+            if self.hold and self.engaged and self.always_full:
+                return self.vx, self.vy           # 按住瞄準時游標回到中心附近：維持上一個方向，不突然放開
+            self.engaged = False
+            self.vx = self.vy = 0.0
             return 0.0, 0.0
-        mag = 1.0 if self.always_full else min(1.0, (dist - self.dead) / (self.full - self.dead))
-        return dx / dist * mag, dy / dist * mag
+        self.engaged = True
+        if self.hold and dist > self.leash:       # 拉繩：中心跟著游標移動
+            k = (dist - self.leash) / dist
+            ax, ay = self.anchor
+            self.anchor = (ax + dx * k, ay - dy * k)
+            dx, dy, dist = dx * (1 - k), dy * (1 - k), self.leash
+        mag = 1.0 if self.always_full else min(1.0, (dist - self.dead) / max(1.0, self.full - self.dead))
+        tx, ty = dx / dist * mag, dy / dist * mag
+        a = self.aim_smooth
+        if (self.vx == 0.0 and self.vy == 0.0) or self.vx * tx + self.vy * ty < 0:
+            a = 0.0                               # 剛推出去、或急轉超過 90 度：直接到位，不平滑
+        self.vx = self.vx * a + tx * (1 - a)
+        self.vy = self.vy * a + ty * (1 - a)
+        if self.always_full:                      # 有方向就推到底：平滑後重新拉回滿格，只平滑「角度」
+            n = (self.vx * self.vx + self.vy * self.vy) ** 0.5
+            if n > 1e-6:
+                self.vx, self.vy = self.vx / n, self.vy / n
+        return self.vx, self.vy
 
 
 def stick(pressed, prefix, scale):
@@ -2533,6 +2564,9 @@ class App:
 
 
 def main():
+    # Python 預設每 5 毫秒才在執行緒之間切換一次；介面在重畫時，手把引擎（每 4 毫秒更新）
+    # 會被卡住而一頓一頓。改成 1 毫秒切換，讓引擎能準時送出搖桿位置
+    sys.setswitchinterval(0.001)
     root = tk.Tk()
     apply_theme(root)
     App(root)
