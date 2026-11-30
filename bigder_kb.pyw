@@ -29,7 +29,7 @@ except Exception as _e:  # 讓介面還是能打開，按「開始」時再提�
     IMPORT_ERROR = _e
 
 APP_TITLE = "Bigder 鍵盤模擬"
-APP_VERSION = "v1.2"
+APP_VERSION = "v1.3"
 APP_DATE = "2026-11-30"   # 最後修改日期
 
 # ---------------- 介面配色（拉絲槍灰金屬風） ----------------
@@ -132,6 +132,7 @@ def merge_default(cfg):
     base = json.loads(json.dumps(DEFAULT_CONFIG))
     base.update({k: v for k, v in cfg.items() if k not in ("mouse", "overlay")})
     base["mouse"].update(cfg.get("mouse", {}))
+    normalize_macros(base.get("macros"))
     return base
 
 
@@ -217,14 +218,31 @@ DEFAULT_CONFIG = {
         "buttons": {"left": "RT", "right": "LT", "x1": "LB", "x2": "RB"},
     },
     "macros": [
-        {"name": "範例：↓↘→ + X", "trigger": "1", "enabled": False, "steps": [
-            {"actions": ["LS_DOWN"], "hold_ms": 40, "gap_ms": 20},
-            {"actions": ["LS_DOWN", "LS_RIGHT"], "hold_ms": 40, "gap_ms": 20},
-            {"actions": ["LS_RIGHT"], "hold_ms": 40, "gap_ms": 0},
+        {"name": "範例：↓↘→ + X", "trigger": "1", "enabled": False, "timing": "press", "steps": [
+            {"actions": ["LS_DOWN"], "hold_ms": 40, "gap_ms": 60},
+            {"actions": ["LS_DOWN", "LS_RIGHT"], "hold_ms": 40, "gap_ms": 60},
+            {"actions": ["LS_RIGHT"], "hold_ms": 40, "gap_ms": 40},
             {"actions": ["LS_RIGHT", "X"], "hold_ms": 60, "gap_ms": 0},
         ]},
     ],
 }
+
+
+def normalize_macros(macros):
+    """v1.3 起「下一步間隔」從按下開始算（timing＝press）。
+    舊版的間隔是從放開後才算：轉換成 新間隔＝按住＋舊間隔，播放出來的時間跟以前一模一樣"""
+    for m in macros or []:
+        if not isinstance(m, dict):
+            continue
+        steps = m.get("steps", [])
+        if m.get("timing") != "press":
+            for st in steps:
+                st["gap_ms"] = max(1, int(st.get("hold_ms", 50))) + max(0, int(st.get("gap_ms", 50)))
+            m["timing"] = "press"
+        for st in steps:                      # v1.1 / v1.2 的試驗功能已移除
+            st.pop("until", None)
+            st.pop("keep", None)
+    return macros
 ACTION_LABELS = dict(LEFT_ACTIONS + RIGHT_ACTIONS)
 
 
@@ -522,30 +540,17 @@ class Engine:
                 return False
 
         def schedule(m):
-            steps = m.get("steps", [])
+            # 每一步：按下後按住 hold_ms 才放開；「下一步間隔」從這一步「按下」開始算，
+            # 所以間隔比按住短時，下一步會在這一步還沒放開時就按下（兩個鍵重疊）
             t = time.perf_counter()
-            times = []                       # 每一步的（按下時間, 放開時間）
-            for st in steps:
+            sch, end = [], t
+            for st in m.get("steps", []):
                 hold = max(1, int(st.get("hold_ms", 50))) / 1000.0
                 gap = max(0, int(st.get("gap_ms", 50))) / 1000.0
-                times.append((t, t + hold))
-                t += hold + gap
-            last_release = times[-1][1] if times else t
-            sch = []
-            for i, st in enumerate(steps):
-                start, release = times[i]
-                acts = [a for a in st.get("actions", []) if a in ALL_ACTIONS]
-                # 「持續到第 N 步」：這一步的按鈕一直按著，到第 N 步放開時才一起放開
-                until = int(st.get("until", 0) or 0)
-                if i + 1 < until <= len(steps):
-                    release = times[until - 1][1]
-                # 舊版 v1.1 的「按住到結束」（keep）：按到最後一步
-                keep = [a for a in st.get("keep", []) if a in acts]
-                if keep:
-                    sch.append((start, max(release, last_release), keep))
-                    acts = [a for a in acts if a not in keep]
-                sch.append((start, release, acts))
-            return sch, t, m.get("name", "")
+                sch.append((t, t + hold, [a for a in st.get("actions", []) if a in ALL_ACTIONS]))
+                end = max(end, t + hold)
+                t += gap
+            return sch, end, m.get("name", "")
 
         pad = self.pad
         held = set()
@@ -1432,8 +1437,7 @@ class App:
             return
         used = {m.get("trigger") for m in self.macros if m.get("trigger")}
         cleared = []
-        for m in items:
-            m = json.loads(json.dumps(m))
+        for m in normalize_macros(json.loads(json.dumps(items))):
             if m.get("trigger") and m["trigger"] in used:      # 觸發鍵重複 → 清掉，請使用者重設
                 cleared.append(m.get("name", ""))
                 m["trigger"] = ""
@@ -1901,10 +1905,10 @@ class App:
     def step_line(steps, i):
         """招式表的一步，有「持續到」時標成「LB(按到第2步)」"""
         st = steps[i]
-        txt = step_text(st.get("actions", []), st.get("keep", []))
-        until = int(st.get("until", 0) or 0)
-        if i + 1 < until <= len(steps):
-            txt += "(按到第%d步)" % until
+        txt = step_text(st.get("actions", []))
+        # 下一步在這一步放開前就按下 → 用「＆」表示重疊
+        if i + 1 < len(steps) and int(st.get("gap_ms", 50)) < int(st.get("hold_ms", 50)):
+            txt += "＆"
         return txt
 
     def macro_lines(self):
@@ -2015,9 +2019,8 @@ class App:
 
         ttk.Label(right, foreground=C_MUTED, text=(
             "按一下觸發鍵，就會依序自動按出下面的按鈕。每一步可以同時按多個按鈕（例如 ↓ + → ＝ 斜下）。\n"
-            "「按住」＝這一步按多久；「之後間隔」＝放開後等多久才按下一步（單位都是毫秒，1000 毫秒＝1 秒）。\n"
-            "「持續按到」＝這一步的按鈕先不放開，一直按到第 N 步結束才一起放開。\n"
-            "例：第1步 LB 按住 300、間隔 0、持續按到「第 2 步結束」→ 第2步 B 按住 50 ＝ 按住 LB 0.3 秒後按 B，再一起放開。"
+            "「按住」＝這個鍵按多久才放開；「按下後隔多久按下一步」＝從這一步按下開始算，多久後按下一步（單位毫秒，1000＝1 秒）。\n"
+            "間隔比按住短，兩個鍵就會重疊。例：LB 按住 300、間隔 150 → X ＝ LB 按下 0.15 秒後按 X，LB 在 0.3 秒時才放開。"
         )).pack(anchor="w", pady=(6, 4))
 
         self.steps_frame = ttk.LabelFrame(right, text="按鍵順序", padding=6)
@@ -2085,7 +2088,7 @@ class App:
 
     def add_macro(self):
         self.macros.append({"name": "新巨集 %d" % (len(self.macros) + 1), "trigger": "", "enabled": True,
-                            "steps": [{"actions": ["A"], "hold_ms": 50, "gap_ms": 50}]})
+                            "timing": "press", "steps": [{"actions": ["A"], "hold_ms": 50, "gap_ms": 100}]})
         self.refresh_macro_list(select=len(self.macros) - 1)
 
     def dup_macro(self):
@@ -2117,37 +2120,14 @@ class App:
             self.mc_total.set("")
             return
         pad = {"padx": 3, "pady": 2}
-        n = len(steps)
-        for st in steps:                          # v1.1 的「按住到結束」轉成「持續到最後一步」
-            if st.get("keep") and not st.get("until"):
-                st["until"] = n
-            st.pop("keep", None)
-        for i, st in enumerate(steps):            # 步驟搬移 / 刪除後，「持續到」超出範圍就清掉
-            if not (i + 1 < int(st.get("until", 0) or 0) <= n):
-                st.pop("until", None)
-        for c, h in enumerate(["#", "手把按鈕（可多選＝同時按）", "按住 ms", "之後間隔 ms", "持續按到", ""]):
+        for c, h in enumerate(["#", "手把按鈕（可多選＝同時按）", "按住 ms", "按下後隔多久按下一步 ms", ""]):
             ttk.Label(self.steps_frame, text=h, foreground=C_MUTED).grid(row=0, column=c, **pad)
         for i, st in enumerate(steps):
             r = i + 1
             ttk.Label(self.steps_frame, text=str(r), width=3).grid(row=r, column=0, **pad)
             txt = " + ".join(ACTION_LABELS.get(a, a) for a in st.get("actions", []))
-            ttk.Button(self.steps_frame, width=26, takefocus=False, text=txt or "（點我選按鈕）",
+            ttk.Button(self.steps_frame, width=30, takefocus=False, text=txt or "（點我選按鈕）",
                        command=lambda i=i: self.pick_actions(i)).grid(row=r, column=1, **pad)
-            # 持續按到第 N 步：這一步的按鈕不放開，一直按到第 N 步結束才一起放開
-            choices = ["—（照按住時間）"] + ["第 %d 步結束" % j for j in range(i + 2, n + 1)]
-            uv = tk.StringVar(value=("第 %d 步結束" % st["until"]) if st.get("until") else choices[0])
-            ucb = ttk.Combobox(self.steps_frame, textvariable=uv, values=choices, width=14, state="readonly")
-            ucb.grid(row=r, column=4, **pad)
-            if n <= i + 1:
-                ucb.config(state="disabled")      # 最後一步沒有後面的步驟可以持續
-
-            def until_changed(_e=None, st=st, uv=uv):
-                v = uv.get()
-                if v.startswith("第"):
-                    st["until"] = int(v.split()[1])
-                else:
-                    st.pop("until", None)
-            ucb.bind("<<ComboboxSelected>>", until_changed)
             hv = tk.StringVar(value=str(st.get("hold_ms", 50)))
             gv = tk.StringVar(value=str(st.get("gap_ms", 50)))
             ttk.Spinbox(self.steps_frame, from_=1, to=5000, increment=10, width=6, textvariable=hv).grid(row=r, column=2, **pad)
@@ -2166,7 +2146,7 @@ class App:
             hv.trace_add("write", changed)
             gv.trace_add("write", changed)
             ops = ttk.Frame(self.steps_frame)
-            ops.grid(row=r, column=5, **pad)
+            ops.grid(row=r, column=4, **pad)
             ttk.Button(ops, text="↑", width=2, takefocus=False, command=lambda i=i: self.move_step(i, -1)).pack(side="left")
             ttk.Button(ops, text="↓", width=2, takefocus=False, command=lambda i=i: self.move_step(i, 1)).pack(side="left")
             ttk.Button(ops, text="✕", width=2, takefocus=False, command=lambda i=i: self.del_step(i)).pack(side="left")
@@ -2177,8 +2157,10 @@ class App:
         if not steps:
             self.mc_total.set("")
             return
-        total = sum(int(s.get("hold_ms", 50)) + int(s.get("gap_ms", 50)) for s in steps[:-1])
-        total += int(steps[-1].get("hold_ms", 50))
+        t = total = 0
+        for s in steps:                     # 每一步從「按下」開始算間隔，整套長度＝最晚放開的時間
+            total = max(total, t + int(s.get("hold_ms", 50)))
+            t += int(s.get("gap_ms", 50))
         self.mc_total.set("共 %d 步，整套約 %d 毫秒（%.2f 秒）" % (len(steps), total, total / 1000.0))
 
     def add_step(self):
@@ -2188,8 +2170,8 @@ class App:
         if len(steps) >= MAX_STEPS:
             messagebox.showinfo(APP_TITLE, "一個巨集最多 %d 步" % MAX_STEPS)
             return
-        last = steps[-1] if steps else {"hold_ms": 50, "gap_ms": 50}
-        steps.append({"actions": [], "hold_ms": last.get("hold_ms", 50), "gap_ms": last.get("gap_ms", 50)})
+        last = steps[-1] if steps else {"hold_ms": 50, "gap_ms": 100}
+        steps.append({"actions": [], "hold_ms": last.get("hold_ms", 50), "gap_ms": last.get("gap_ms", 100)})
         self.render_steps()
         self.pick_actions(len(steps) - 1)
 
