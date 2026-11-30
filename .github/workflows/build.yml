@@ -25,6 +25,8 @@ jobs:
           python-version: "3.12"
 
       - name: 安裝套件
+        env:
+          VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # 雲端打包不需要驅動，跳過會卡住的安裝視窗
         run: python -m pip install --upgrade pip vgamepad keyboard pyinstaller
 
       - name: 讀取版本號
