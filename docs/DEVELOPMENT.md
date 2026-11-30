@@ -170,6 +170,18 @@ print("XBOX = (\n" + "\n".join('    "%s"' % l for l in lines) + "\n)")
 
 ## 6. 打包與發佈
 
+### 方法 A：GitHub 自動打包（推薦）
+
+`.github/workflows/build.yml` 會在 GitHub 的 Windows 電腦上打包：
+
+1. 修改 `APP_VERSION`、`APP_DATE` 並推上 GitHub
+2. 到 repo 的 **Actions → Build BigderKB.exe → Run workflow**（或推送 `v1.1` 這類 tag）
+3. 約 3～5 分鐘後，exe 會出現在 **Releases** 的**草稿**（Draft，只有自己看得到），Release 名稱＝`APP_VERSION`
+4. 下載測試，沒問題後在草稿頁按 **Publish release** 公開
+5. 同一版本再跑一次會覆蓋草稿裡的 exe
+
+### 方法 B：在自己的 Windows 電腦打包
+
 1. 修改 `APP_VERSION`、`APP_DATE`
 2. 在 Windows 執行 `build_exe.bat`，產生 `BigderKB.exe`
    - `--onefile`：單一 exe
