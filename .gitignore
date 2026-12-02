@@ -15,3 +15,6 @@ config.json
 last_profile.json
 上次使用的設定檔.json
 圖像提示設定.json
+
+# 資安掃描的報告與修補檔（只留在本機）
+CLAUDE-SECURITY-*/

@@ -29,8 +29,8 @@ except Exception as _e:  # 讓介面還是能打開，按「開始」時再提�
     IMPORT_ERROR = _e
 
 APP_TITLE = "Bigder 鍵盤模擬"
-APP_VERSION = "v1.4"
-APP_DATE = "2026-11-30"   # 最後修改日期
+APP_VERSION = "v1.5"
+APP_DATE = "2026-12-02"   # 最後修改日期
 
 # ---------------- 介面配色（拉絲槍灰金屬風） ----------------
 C_BG = "#23272e"          # 機身
@@ -128,11 +128,52 @@ OLD_STATE_PATH = os.path.join(BASE_DIR, "last_profile.json")
 BAD_CHARS = '\\/:*?"<>|'
 
 
+MAX_MS = 86400000          # 巨集時間上限（一天）；太大的整數加總後轉成小數會溢位
+
+
+def num_or(v, default):
+    """設定檔裡的數值：轉不成有限的數字（例如 "x"、null、NaN）就用預設值"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if f != f or f in (float("inf"), float("-inf")):
+        return default
+    return v if isinstance(v, (int, float)) else (int(f) if f.is_integer() else f)
+
+
 def merge_default(cfg):
+    """設定檔（包含別人分享、匯入的）一律經過這裡：型別或數值不對的欄位改回預設值，
+    避免壞掉的設定讓介面或引擎丟出例外（存檔後每次開啟都當掉）"""
     base = json.loads(json.dumps(DEFAULT_CONFIG))
+    d = json.loads(json.dumps(DEFAULT_CONFIG))
     base.update({k: v for k, v in cfg.items() if k not in ("mouse", "overlay")})
-    base["mouse"].update(cfg.get("mouse", {}))
-    normalize_macros(base.get("macros"))
+    if isinstance(cfg.get("mouse"), dict):
+        base["mouse"].update(cfg["mouse"])
+    for k in ("pad_type", "toggle_key", "half_stick_key"):
+        if not isinstance(base[k], str):
+            base[k] = d[k]
+    # 輪詢頻率限制在 60～1000Hz：太大會讓引擎變成空轉迴圈吃滿 CPU
+    base["poll_hz"] = int(max(60, min(1000, num_or(base["poll_hz"], d["poll_hz"]))))
+    if not isinstance(base["mapping"], dict):
+        base["mapping"] = d["mapping"]
+    base["mapping"] = {k: v for k, v in base["mapping"].items() if isinstance(v, str) and v in ALL_ACTIONS}
+    m = base["mouse"]
+    for k, lo, hi in (("deadzone_px", 0, 2000), ("full_px", 1, 10000),
+                      ("sensitivity", 0.01, 100), ("smoothing", 0, 0.95)):
+        m[k] = max(lo, min(hi, num_or(m[k], d["mouse"][k])))
+    if not isinstance(m["hold_key"], str):
+        m["hold_key"] = d["mouse"]["hold_key"]
+    for k in ("mode", "center", "stick"):
+        if not isinstance(m.get(k), str):
+            m[k] = d["mouse"][k]
+    if not isinstance(m["buttons"], dict):
+        m["buttons"] = d["mouse"]["buttons"]
+    m["buttons"] = {k: v for k, v in m["buttons"].items()
+                    if isinstance(v, str) and v in ALL_ACTIONS and k in MOUSE_VK}
+    if not isinstance(base["macros"], list):
+        base["macros"] = d["macros"]
+    normalize_macros(base["macros"])
     return base
 
 
@@ -230,11 +271,24 @@ DEFAULT_CONFIG = {
 
 def normalize_macros(macros):
     """v1.3 起「下一步間隔」從按下開始算（timing＝press）。
-    舊版的間隔是從放開後才算：轉換成 新間隔＝按住＋舊間隔，播放出來的時間跟以前一模一樣"""
-    for m in macros or []:
-        if not isinstance(m, dict):
-            continue
-        steps = m.get("steps", [])
+    舊版的間隔是從放開後才算：轉換成 新間隔＝按住＋舊間隔，播放出來的時間跟以前一模一樣。
+    巨集可能來自別人分享的檔案：不是物件的巨集／步驟丟掉，型別不對的欄位改成空值或預設值"""
+    if not isinstance(macros, list):
+        return macros
+    macros[:] = [m for m in macros if isinstance(m, dict)]
+    for m in macros:
+        for k in ("name", "trigger"):
+            if not isinstance(m.get(k, ""), str):
+                m[k] = ""
+        steps = m.get("steps")
+        steps = m["steps"] = [st for st in steps if isinstance(st, dict)] if isinstance(steps, list) else []
+        del steps[MAX_STEPS:]                 # 超過步數上限的丟掉：上萬步會讓介面畫到當掉
+        for st in steps:
+            acts = st.get("actions", [])
+            st["actions"] = [a for a in acts if isinstance(a, str)] if isinstance(acts, list) else []
+            for k in ("hold_ms", "gap_ms"):
+                if k in st:
+                    st[k] = max(0, min(MAX_MS, num_or(st[k], 50)))
         if m.get("timing") != "press":
             for st in steps:
                 st["gap_ms"] = max(1, int(st.get("hold_ms", 50))) + max(0, int(st.get("gap_ms", 50)))
@@ -570,6 +624,12 @@ class Engine:
             except ValueError:
                 return False
 
+        def key_down(k):          # 鍵盤套件不認得的鍵名（例如匯入的設定檔寫錯）→ 當作沒按
+            try:
+                return bool(k) and keyboard.is_pressed(k)
+            except ValueError:
+                return False
+
         def schedule(m):
             # 每一步：按下後按住 hold_ms 才放開；「下一步間隔」從這一步「按下」開始算，
             # 所以間隔比按住短時，下一步會在這一步還沒放開時就按下（兩個鍵重疊）
@@ -589,7 +649,7 @@ class Engine:
         self.status = "啟用中（%s 暫停）" % toggle_key.upper()
         if True:
             while self.running and self.new_cfg is None:
-                t = bool(toggle_key) and keyboard.is_pressed(toggle_key)
+                t = key_down(toggle_key)
                 if t and not last_toggle:
                     self.enabled = not self.enabled
                     pad.reset()
@@ -662,7 +722,7 @@ class Engine:
 
                     held = want
 
-                    scale = 0.5 if (half_key and keyboard.is_pressed(half_key)) else 1.0
+                    scale = 0.5 if key_down(half_key) else 1.0
                     lx, ly = stick(pressed, "LS", scale)
                     rx, ry = stick(pressed, "RS", 1.0)
                     if use_mouse:
@@ -731,7 +791,7 @@ DIR_SHORT = {"LS_UP": "左↑", "LS_DOWN": "左↓", "LS_LEFT": "左←", "LS_RI
 
 def fmt_key(k):
     """按鍵顯示一律大寫（滑鼠鍵顯示中文）"""
-    return TOKEN_LABEL[k] if k.startswith("mouse_") else k.upper()
+    return TOKEN_LABEL.get(k, k.upper()) if k.startswith("mouse_") else k.upper()
 
 
 def short_name(a):
@@ -1168,9 +1228,18 @@ class App:
         self.ov_mac = OverlayWindow(root, lambda x, y: self.ov_moved("macros", x, y))
         self.hover_action = None
         self.capture_action = None
-        self.cfg = self.load()
+        self.profile = "預設"
+        try:
+            self.cfg = self.load()
+        except Exception:
+            self.cfg = merge_default({})
         self.build()
-        self.apply_cfg(self.cfg)
+        try:
+            self.apply_cfg(self.cfg)
+        except Exception as e:                # 設定檔有沒預料到的問題：改用預設值開啟，不要整個程式打不開
+            self.cfg = merge_default({})
+            self.apply_cfg(self.cfg)
+            messagebox.showwarning(APP_TITLE, "設定檔「%s」讀取失敗，已暫時改用預設值開啟。\n\n%s" % (self.profile, e))
         self.refresh_profiles()
         self.mark_saved()
         self.remember_profile()
