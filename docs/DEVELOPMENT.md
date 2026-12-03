@@ -182,9 +182,10 @@ print("XBOX = (\n" + "\n".join('    "%s"' % l for l in lines) + "\n)")
 
 1. 修改 `APP_VERSION`、`APP_DATE` 並推上 GitHub
 2. 到 repo 的 **Actions → Build BigderKB.exe → Run workflow**（或推送 `v1.1` 這類 tag）
-3. 約 3～5 分鐘後，exe 會出現在 **Releases** 的**草稿**（Draft，只有自己看得到），Release 名稱＝`APP_VERSION`
-4. 下載測試，沒問題後在草稿頁按 **Publish release** 公開
-5. 同一版本再跑一次會覆蓋草稿裡的 exe
+3. 雲端會先在 Linux 跑 `tests/test_all.py`（70 項），**全部通過才會開始打包**；有任何一項失敗，Actions 頁面會顯示紅色叉叉，不會產生 exe
+4. 約 3～5 分鐘後，exe 會出現在 **Releases** 的**草稿**（Draft，只有自己看得到），Release 名稱＝`APP_VERSION`
+5. 下載測試，沒問題後在草稿頁按 **Publish release** 公開
+6. 同一版本再跑一次會覆蓋草稿裡的 exe
 
 ### 方法 B：在自己的 Windows 電腦打包
 
@@ -211,6 +212,7 @@ xvfb-run -a python3 -u tests/test_all.py .
 
 涵蓋：設定檔驗證（含惡意匯入檔）、舊巨集換算、按鍵→手把（Xbox / PS4）、F8 暫停、慢走、巨集重疊時間、滑鼠瞄準、執行中切換手把、介面（分頁、巨集編輯、存檔、匯入匯出、開始／停止、浮水印）、壞設定檔開啟。
 實際送出手把訊號（ViGEmBus）和真的鍵盤滑鼠仍需在 Windows 上手動確認。
+GitHub 雲端打包時也會自動跑這套測試（`.github/workflows/build.yml` 的 `test` 工作），沒通過就不會打包。
 
 ## 8. 資安
 
