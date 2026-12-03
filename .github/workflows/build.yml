@@ -2,6 +2,7 @@
 # 觸發方式：
 #   1. 到 Actions → Build BigderKB.exe → Run workflow（手動）
 #   2. 推送 v 開頭的 tag，例如 v1.1
+# 流程：先在 Linux 跑全功能測試（70 項）→ 全部通過才在 Windows 打包
 # 結果：exe 會上傳到「草稿」Release（只有你看得到），測試沒問題再按 Publish 公開
 name: Build BigderKB.exe
 
@@ -14,7 +15,24 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安裝虛擬螢幕
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: 全功能測試（用假的鍵盤和手把，不需要 Windows）
+        run: xvfb-run -a python -u tests/test_all.py .
+
   build:
+    needs: test               # 測試沒通過就不打包
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
